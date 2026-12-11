@@ -1,6 +1,134 @@
-# from src.common.contract import validate_events
+from datetime import datetime, timezone
+from src.common.contract import validate_events
 
-# def build_events(tracked, frame_idx):
-#     events = [...]
-#     validate_events(events)   # <-- опечатка в event_type упадёт сразу
-#     return events
+
+class EventTracker:
+    def __init__(self):
+        self.person_state = {}
+
+    def _is_helmet_on_person(self, person_bbox, helmet_bbox):
+        """Центр каски внутри bbox человека."""
+        px1, py1, px2, py2 = person_bbox
+        hx1, hy1, hx2, hy2 = helmet_bbox
+        cx = (hx1 + hx2) / 2
+        cy = (hy1 + hy2) / 2
+        return px1 <= cx <= px2 and py1 <= cy <= py2
+
+    def build_events(self, frame_idx: int, tracked_objects: list) -> list[dict]:
+        """Генерирует события по списку объектов с track_id."""
+        events = []
+        current_ids = set()
+
+        persons = {
+            o["track_id"]: o
+            for o in tracked_objects
+            if o["cls"] == "person" and "track_id" in o
+        }
+        helmets = [
+            o for o in tracked_objects if o["cls"] in ["helmet", "hardhat"]
+        ]
+        vests = [
+            o for o in tracked_objects if o["cls"] in ["vest", "hi-vis", "safety_vest"]
+        ]
+
+        # Формируем timestamp в формате ISO 8601 (строка)
+        timestamp = datetime.now(timezone.utc).isoformat()
+
+        for tid, person in persons.items():
+            current_ids.add(tid)
+            if tid not in self.person_state:
+                events.append({
+                    "event_type": "person_appeared",
+                    "track_id": tid,
+                    "frame": frame_idx,
+                    "timestamp": timestamp,
+                    "confidence": person.get("conf", 1.0),
+                })
+                self.person_state[tid] = {
+                    "has_helmet": False,
+                    "has_vest": False,
+                    "last_seen": frame_idx,
+                }
+
+            self.person_state[tid]["last_seen"] = frame_idx
+
+            # Проверяем каску
+            has_helmet = False
+            for h in helmets:
+                if self._is_helmet_on_person(person["bbox"], h["bbox"]):
+                    has_helmet = True
+                    break
+
+            # Генерируем события для каски
+            if self.person_state[tid]["has_helmet"] and not has_helmet:
+                events.append({
+                    "event_type": "helmet_off",
+                    "track_id": tid,
+                    "frame": frame_idx,
+                    "timestamp": timestamp,
+                    "confidence": person.get("conf", 1.0),
+                })
+            elif not self.person_state[tid]["has_helmet"] and has_helmet:
+                events.append({
+                    "event_type": "helmet_on",
+                    "track_id": tid,
+                    "frame": frame_idx,
+                    "timestamp": timestamp,
+                    "confidence": person.get("conf", 1.0),
+                })
+
+            # Проверяем жилет
+            has_vest = False
+            for v in vests:
+                if self._is_helmet_on_person(person["bbox"], v["bbox"]):
+                    has_vest = True
+                    break
+
+            # Генерируем события для жилета
+            if self.person_state[tid]["has_vest"] and not has_vest:
+                events.append({
+                    "event_type": "vest_off",
+                    "track_id": tid,
+                    "frame": frame_idx,
+                    "timestamp": timestamp,
+                    "confidence": person.get("conf", 1.0),
+                })
+            elif not self.person_state[tid]["has_vest"] and has_vest:
+                events.append({
+                    "event_type": "vest_on",
+                    "track_id": tid,
+                    "frame": frame_idx,
+                    "timestamp": timestamp,
+                    "confidence": person.get("conf", 1.0),
+                })
+
+            self.person_state[tid]["has_helmet"] = has_helmet
+            self.person_state[tid]["has_vest"] = has_vest
+
+        # Человек ушёл
+        for tid, state in list(self.person_state.items()):
+            if tid not in current_ids and frame_idx - state["last_seen"] > 30:
+                events.append({
+                    "event_type": "person_left",
+                    "track_id": tid,
+                    "frame": frame_idx,
+                    "timestamp": timestamp,
+                    "confidence": 1.0,
+                })
+                del self.person_state[tid]
+
+        validate_events(events)
+        return events
+
+
+# Глобальный экземпляр — состояние сохраняется между кадрами
+_tracker = EventTracker()
+
+
+def build_events(tracked_objects: list[dict], frame_idx: int) -> list[dict]:
+    """
+    Обёртка под интерфейс main.py: build_events(tracked, frame_idx).
+    Оля заменит заглушку в main.py на:
+        from src.tracking.events import build_events
+    """
+    return _tracker.build_events(frame_idx, tracked_objects)
