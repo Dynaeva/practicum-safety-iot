@@ -1,10 +1,10 @@
 detection:
   model_path: 'yolov8n.pt'
-  conf_threshold: 0.4
+  conf_threshold: 0.6
   classes: ['person', 'helmet', 'vest']
 
 tracking:
-  overlap_threshold: 0.5
+  overlap_threshold: 0.7
 
 database:
   path: 'events.db'
