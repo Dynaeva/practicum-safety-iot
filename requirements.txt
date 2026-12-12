@@ -4,6 +4,4 @@ ultralytics
 streamlit
 pandas
 plotly
-ultralytics
-opencv-python
-PyYAML
+pyyaml
