@@ -4,4 +4,4 @@ ultralytics
 streamlit
 pandas
 plotly
-PyYAML
+pyyaml
