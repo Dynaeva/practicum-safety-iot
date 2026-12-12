@@ -19,6 +19,16 @@ def _iou(bbox1, bbox2):
     return inter / union if union > 0 else 0.0
 
 
+# функция расстояния между центрами
+def _center_distance(bbox1, bbox2):
+    """Считает расстояние между центрами двух рамок."""
+    cx1 = (bbox1[0] + bbox1[2]) / 2
+    cy1 = (bbox1[1] + bbox1[3]) / 2
+    cx2 = (bbox2[0] + bbox2[2]) / 2
+    cy2 = (bbox2[1] + bbox2[3]) / 2
+    return ((cx1 - cx2) ** 2 + (cy1 - cy2) ** 2) ** 0.5
+
+
 def track(objects: list[dict], frame_idx: int) -> list[dict]:
     """
     Принимает список объектов от детекции (контракт 1).
@@ -34,11 +44,18 @@ def track(objects: list[dict], frame_idx: int) -> list[dict]:
 
     for person in persons:
         best_iou = 0.0
+        best_dist = float('inf')
         best_tid = None
+        
+        # поиск по пересечению или по центрам
         for tid, tr in _tracker_state["active_tracks"].items():
             iou_val = _iou(person["bbox"], tr["bbox"])
-            if iou_val > best_iou and iou_val > 0.3:
+            dist = _center_distance(person["bbox"], tr["bbox"])
+            
+            # Либо рамки пересеклись (IoU > 0.15), либо центры близко (< 60 пикселей)
+            if (iou_val > best_iou and iou_val > 0.15) or (dist < 60 and dist < best_dist):
                 best_iou = iou_val
+                best_dist = dist
                 best_tid = tid
 
         if best_tid is not None:

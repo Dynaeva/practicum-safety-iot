@@ -17,14 +17,35 @@ def build_events(objects: list[dict], frame_idx: int) -> list[dict]:
 def draw(frame, objects: list[dict]):
     for obj in objects:
         x1, y1, x2, y2 = map(int, obj["bbox"])
+        
+        # Цвета: зеленый для людей, оранжевый для СИЗ
         color = (0, 255, 0) if obj["cls"] == "person" else (0, 165, 255)
+        
+        # Толщина рамки (сделал 2, чтобы было виднее)
         cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
 
+        # Формируем текст
         label = obj["cls"]
         if "track_id" in obj:
             label += f' #{obj["track_id"]}'
-        cv2.putText(frame, label, (x1, y1 - 5),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
+        
+        # Настройки шрифта (увеличил масштаб до 0.8 и толщину до 2)
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        font_scale = 0.8
+        thickness = 2
+        
+        # Узнаем размер текста, чтобы нарисовать под него черную подложку
+        (text_w, text_h), baseline = cv2.getTextSize(label, font, font_scale, thickness)
+        
+        # Координаты для текста (чуть выше верхнего левого угла рамки)
+        text_x = x1
+        text_y = y1 - 10 if y1 - 10 > text_h else y1 + text_h + 10
+        
+        # Рисуем черную подложку (прямоугольник)
+        cv2.rectangle(frame, (text_x, text_y - text_h - 5), (text_x + text_w, text_y + baseline - 5), (0, 0, 0), -1)
+        
+        # Рисуем сам текст белым цветом поверх подложки
+        cv2.putText(frame, label, (text_x, text_y), font, font_scale, (255, 255, 255), thickness)
 
 
 def run(video_path: str, show: bool = True):
@@ -34,7 +55,7 @@ def run(video_path: str, show: bool = True):
 
     init_db()
     frame_idx = 0
-
+    
     while True:
         ok, frame = cap.read()
         if not ok:
@@ -47,10 +68,14 @@ def run(video_path: str, show: bool = True):
 
         if show:
             draw(frame, tracked)
-            cv2.imshow("PPE detection", frame)
+            display_frame = frame.copy()
+            h, w = display_frame.shape[:2]
+            if w > 1280: # Если ширина больше 1280 пикселей
+              scale = 1280 / w
+              display_frame = cv2.resize(display_frame, (1280, int(h * scale)))
             if cv2.waitKey(1) & 0xFF == ord("q"):
                 break
-
+            cv2.imshow("PPE detection", display_frame)
         frame_idx += 1
 
     cap.release()
