@@ -50,7 +50,7 @@ def detect(frame) -> list[dict]:
         Список словарей по контракту:
         {"cls": "person" | "helmet" | "vest", "bbox": [x1, y1, x2, y2], "conf": 0.95}
     """
-    config = load_config("config/config.yaml")
+    config = load_config()
     conf_threshold = config["detection"]["conf_threshold"]
     allowed_classes = config["detection"]["classes"]
 
