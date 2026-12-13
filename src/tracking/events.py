@@ -18,6 +18,10 @@ class EventTracker:
         """Генерирует события по списку объектов с track_id."""
         events = []
         current_ids = set()
+        
+        # Порог пропусков в кадрах (чтобы отсечь ложные срабатывания нейросети)
+        # Если каска/жилет пропали меньше, чем на 30 кадров, мы считаем, что они надеты
+        MISS_THRESHOLD = 45 
 
         persons = {
             o["track_id"]: o
@@ -36,6 +40,8 @@ class EventTracker:
 
         for tid, person in persons.items():
             current_ids.add(tid)
+            
+            # Если человека видим впервые — создаем для него запись
             if tid not in self.person_state:
                 events.append({
                     "event_type": "person_appeared",
@@ -48,64 +54,85 @@ class EventTracker:
                     "has_helmet": False,
                     "has_vest": False,
                     "last_seen": frame_idx,
+                    "helmet_miss_count": 0,  # НОВОЕ: счетчик пропусков каски
+                    "vest_miss_count": 0     # НОВОЕ: счетчик пропусков жилета
                 }
 
             self.person_state[tid]["last_seen"] = frame_idx
 
-            # Проверяем каску
+            # --- ПРОВЕРКА КАСКИ ---
             has_helmet = False
             for h in helmets:
                 if self._is_helmet_on_person(person["bbox"], h["bbox"]):
                     has_helmet = True
                     break
 
-            # Генерируем события для каски
-            if self.person_state[tid]["has_helmet"] and not has_helmet:
-                events.append({
-                    "event_type": "helmet_off",
-                    "track_id": tid,
-                    "frame": frame_idx,
-                    "timestamp": timestamp,
-                    "confidence": person.get("conf", 1.0),
-                })
-            elif not self.person_state[tid]["has_helmet"] and has_helmet:
-                events.append({
-                    "event_type": "helmet_on",
-                    "track_id": tid,
-                    "frame": frame_idx,
-                    "timestamp": timestamp,
-                    "confidence": person.get("conf", 1.0),
-                })
+            if has_helmet:
+                # Если каску видим, сбрасываем счетчик пропусков
+                self.person_state[tid]["helmet_miss_count"] = 0
+                
+                # Если до этого ее не было, генерируем событие "надел"
+                if not self.person_state[tid]["has_helmet"]:
+                    events.append({
+                        "event_type": "helmet_on",
+                        "track_id": tid,
+                        "frame": frame_idx,
+                        "timestamp": timestamp,
+                        "confidence": person.get("conf", 1.0),
+                    })
+                    self.person_state[tid]["has_helmet"] = True
+            else:
+                # Если каски не видим, но она была надета
+                if self.person_state[tid]["has_helmet"]:
+                    self.person_state[tid]["helmet_miss_count"] += 1
+                    
+                    # Фиксируем нарушение только если пропала дольше порога
+                    if self.person_state[tid]["helmet_miss_count"] > MISS_THRESHOLD:
+                        events.append({
+                            "event_type": "helmet_off",
+                            "track_id": tid,
+                            "frame": frame_idx,
+                            "timestamp": timestamp,
+                            "confidence": person.get("conf", 1.0),
+                        })
+                        self.person_state[tid]["has_helmet"] = False
 
-            # Проверяем жилет
+
+            # --- ПРОВЕРКА ЖИЛЕТА ---
             has_vest = False
             for v in vests:
                 if self._is_helmet_on_person(person["bbox"], v["bbox"]):
                     has_vest = True
                     break
 
-            # Генерируем события для жилета
-            if self.person_state[tid]["has_vest"] and not has_vest:
-                events.append({
-                    "event_type": "vest_off",
-                    "track_id": tid,
-                    "frame": frame_idx,
-                    "timestamp": timestamp,
-                    "confidence": person.get("conf", 1.0),
-                })
-            elif not self.person_state[tid]["has_vest"] and has_vest:
-                events.append({
-                    "event_type": "vest_on",
-                    "track_id": tid,
-                    "frame": frame_idx,
-                    "timestamp": timestamp,
-                    "confidence": person.get("conf", 1.0),
-                })
+            if has_vest:
+                self.person_state[tid]["vest_miss_count"] = 0
+                
+                if not self.person_state[tid]["has_vest"]:
+                    events.append({
+                        "event_type": "vest_on",
+                        "track_id": tid,
+                        "frame": frame_idx,
+                        "timestamp": timestamp,
+                        "confidence": person.get("conf", 1.0),
+                    })
+                    self.person_state[tid]["has_vest"] = True
+            else:
+                if self.person_state[tid]["has_vest"]:
+                    self.person_state[tid]["vest_miss_count"] += 1
+                    
+                    if self.person_state[tid]["vest_miss_count"] > MISS_THRESHOLD:
+                        events.append({
+                            "event_type": "vest_off",
+                            "track_id": tid,
+                            "frame": frame_idx,
+                            "timestamp": timestamp,
+                            "confidence": person.get("conf", 1.0),
+                        })
+                        self.person_state[tid]["has_vest"] = False
 
-            self.person_state[tid]["has_helmet"] = has_helmet
-            self.person_state[tid]["has_vest"] = has_vest
 
-        # Человек ушёл
+        # Человек ушёл из кадра (если его нет больше 30 кадров)
         for tid, state in list(self.person_state.items()):
             if tid not in current_ids and frame_idx - state["last_seen"] > 30:
                 events.append({
